@@ -1,0 +1,594 @@
+// FerroSimple — base de datos multiempresa.
+// Regla de oro: toda tabla de negocio lleva empresaId. Ninguna consulta
+// debe leer datos sin filtrar por la empresa de la sesión (ver src/lib/tenant.ts).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────── Plataforma (tú) ───────────────────────────────
+
+enum EstadoEmpresa {
+  PRUEBA        // periodo de prueba, sin emitir a SUNAT real
+  ACTIVA
+  MOROSA        // pago vencido, aviso
+  SOLO_LECTURA  // puede ver y descargar, no vender
+  SUSPENDIDA
+}
+
+enum RegimenTributario {
+  NRUS      // solo boletas y tickets, no facturas
+  RER
+  MYPE
+  GENERAL
+}
+
+model Plan {
+  id            String    @id @default(cuid())
+  codigo        String    @unique // cortesia | basico | estandar | pro
+  nombre        String
+  precioMensual Decimal   @db.Decimal(10, 2)
+  maxUsuarios   Int?      // null = ilimitado
+  maxSucursales Int       @default(1)
+  modulos       String[]  // módulos habilitados: "facturas", "cotizaciones", "credito", "guias", "sucursales"
+  publico       Boolean   @default(true) // cortesia = false, no aparece en la web
+  empresas      Empresa[]
+
+  @@map("planes")
+}
+
+model Empresa {
+  id              String            @id @default(cuid())
+  ruc             String            @unique
+  razonSocial     String
+  nombreComercial String
+  direccion       String?
+  telefono        String?
+  logoUrl         String?
+  colorMarca      String            @default("naranja") // uno de la paleta fija
+  regimen         RegimenTributario @default(MYPE)
+  planId          String
+  plan            Plan              @relation(fields: [planId], references: [id])
+  exentoPago      Boolean           @default(false) // true para tus papás
+  estado          EstadoEmpresa     @default(PRUEBA)
+  pagadoHasta     DateTime?
+  creadoEl        DateTime          @default(now())
+
+  // Credenciales del PSE (token cifrado, nunca en texto plano)
+  pseProveedor    String?
+  pseTokenCifrado String?
+  sunatProduccion Boolean           @default(false)
+
+  membresias   Membresia[]
+  sucursales   Sucursal[]
+  series       Serie[]
+  categorias   Categoria[]
+  marcas       Marca[]
+  productos    Producto[]
+  clientes     Cliente[]
+  proveedores  Proveedor[]
+  ventas       Venta[]
+  compras      Compra[]
+  cotizaciones Cotizacion[]
+  cajas        Caja[]
+  movimientos  MovimientoInventario[]
+  auditoria    Auditoria[]
+  pagosPlan    PagoSuscripcion[]
+
+  @@map("empresas")
+}
+
+model PagoSuscripcion {
+  id        String   @id @default(cuid())
+  empresaId String
+  empresa   Empresa  @relation(fields: [empresaId], references: [id])
+  periodo   String   // "2026-11"
+  monto     Decimal  @db.Decimal(10, 2)
+  metodo    String   // yape, transferencia, tarjeta
+  pagadoEl  DateTime @default(now())
+  nota      String?
+
+  @@map("pagos_suscripcion")
+}
+
+// ─────────────────────────────── Usuarios y roles ───────────────────────────────
+
+enum Rol {
+  DUENO
+  ADMIN
+  CAJERO
+  VENDEDOR
+  ALMACENERO
+  CONTADOR
+}
+
+model Usuario {
+  id           String      @id @default(cuid())
+  email        String      @unique
+  nombre       String
+  passwordHash String
+  esSuperAdmin Boolean     @default(false) // solo tú
+  activo       Boolean     @default(true)
+  creadoEl     DateTime    @default(now())
+  membresias   Membresia[]
+
+  @@map("usuarios")
+}
+
+// Un usuario puede pertenecer a varias ferreterías (ej. el contador)
+// y tener varios roles dentro de una (ej. cajera + almacenera).
+model Membresia {
+  id           String   @id @default(cuid())
+  usuarioId    String
+  usuario      Usuario  @relation(fields: [usuarioId], references: [id])
+  empresaId    String
+  empresa      Empresa  @relation(fields: [empresaId], references: [id])
+  roles        Rol[]
+  // Ajustes finos que decide el dueño, ej. {"descuentoMaxPct": 5, "puedeVenderCredito": true}
+  ajustes      Json     @default("{}")
+  activo       Boolean  @default(true)
+  creadoEl     DateTime @default(now())
+
+  @@unique([usuarioId, empresaId])
+  @@map("membresias")
+}
+
+model Auditoria {
+  id        String   @id @default(cuid())
+  empresaId String
+  empresa   Empresa  @relation(fields: [empresaId], references: [id])
+  usuarioId String
+  accion    String   // "venta.anular", "producto.precio", "caja.cerrar"
+  entidad   String
+  entidadId String?
+  detalle   Json?
+  creadoEl  DateTime @default(now())
+
+  @@index([empresaId, creadoEl])
+  @@map("auditoria")
+}
+
+// ─────────────────────────────── Locales y series ───────────────────────────────
+
+model Sucursal {
+  id          String  @id @default(cuid())
+  empresaId   String
+  empresa     Empresa @relation(fields: [empresaId], references: [id])
+  nombre      String
+  direccion   String?
+  codigoSunat String  @default("0000") // código de establecimiento anexo
+  activo      Boolean @default(true)
+
+  series      Serie[]
+  stocks      Stock[]
+  cajas       Caja[]
+  ventas      Venta[]
+  compras     Compra[]
+  movimientos MovimientoInventario[]
+
+  @@map("sucursales")
+}
+
+enum TipoComprobante {
+  NOTA_VENTA     // interno, no va a SUNAT
+  BOLETA         // 03
+  FACTURA        // 01
+  NOTA_CREDITO   // 07
+  NOTA_DEBITO    // 08
+  GUIA_REMISION  // 09
+  COTIZACION     // interno
+}
+
+model Serie {
+  id          String          @id @default(cuid())
+  empresaId   String
+  empresa     Empresa         @relation(fields: [empresaId], references: [id])
+  sucursalId  String
+  sucursal    Sucursal        @relation(fields: [sucursalId], references: [id])
+  tipo        TipoComprobante
+  serie       String          // B001, F001, NV01, T001
+  correlativo Int             @default(0) // último número usado
+  activo      Boolean         @default(true)
+
+  @@unique([empresaId, serie])
+  @@map("series")
+}
+
+// ─────────────────────────────── Catálogo ───────────────────────────────
+
+model Categoria {
+  id        String     @id @default(cuid())
+  empresaId String
+  empresa   Empresa    @relation(fields: [empresaId], references: [id])
+  nombre    String
+  productos Producto[]
+
+  @@unique([empresaId, nombre])
+  @@map("categorias")
+}
+
+model Marca {
+  id        String     @id @default(cuid())
+  empresaId String
+  empresa   Empresa    @relation(fields: [empresaId], references: [id])
+  nombre    String
+  productos Producto[]
+
+  @@unique([empresaId, nombre])
+  @@map("marcas")
+}
+
+model Producto {
+  id              String     @id @default(cuid())
+  empresaId       String
+  empresa         Empresa    @relation(fields: [empresaId], references: [id])
+  codigo          String     // código interno
+  codigoBarras    String?
+  nombre          String
+  categoriaId     String?
+  categoria       Categoria? @relation(fields: [categoriaId], references: [id])
+  marcaId         String?
+  marca           Marca?     @relation(fields: [marcaId], references: [id])
+  // Unidad base con código SUNAT (catálogo 03): NIU unidad, KGM kilo, MTR metro, BG bolsa, GLL galón, BX caja
+  unidad          String     @default("NIU")
+  unidadNombre    String     @default("und")
+  permiteFraccion Boolean    @default(false) // cable por metro, clavos por kilo
+  costo           Decimal    @default(0) @db.Decimal(12, 4)
+  precioMenor     Decimal    @db.Decimal(12, 2) // incluye IGV
+  precioMayor     Decimal?   @db.Decimal(12, 2)
+  cantidadMayor   Decimal?   @db.Decimal(12, 3)
+  stockMinimo     Decimal    @default(0) @db.Decimal(12, 3)
+  afectoIgv       Boolean    @default(true)
+  icbper          Boolean    @default(false) // bolsas plásticas
+  ubicacion       String?    // "Pasillo 3 - Estante B"
+  activo          Boolean    @default(true)
+  creadoEl        DateTime   @default(now())
+
+  presentaciones ProductoPresentacion[]
+  stocks         Stock[]
+  movimientos    MovimientoInventario[]
+  ventaItems     VentaItem[]
+  compraItems    CompraItem[]
+  cotizItems     CotizacionItem[]
+
+  @@unique([empresaId, codigo])
+  @@index([empresaId, codigoBarras])
+  @@index([empresaId, nombre])
+  @@map("productos")
+}
+
+// Ej. "Caja x 100" = 100 unidades base, "Rollo 100 m" = 100 metros
+model ProductoPresentacion {
+  id           String   @id @default(cuid())
+  productoId   String
+  producto     Producto @relation(fields: [productoId], references: [id], onDelete: Cascade)
+  nombre       String
+  unidad       String   // código SUNAT
+  factor       Decimal  @db.Decimal(12, 3)
+  precio       Decimal  @db.Decimal(12, 2)
+  codigoBarras String?
+
+  @@map("producto_presentaciones")
+}
+
+model Stock {
+  productoId String
+  producto   Producto @relation(fields: [productoId], references: [id])
+  sucursalId String
+  sucursal   Sucursal @relation(fields: [sucursalId], references: [id])
+  cantidad   Decimal  @default(0) @db.Decimal(12, 3)
+
+  @@id([productoId, sucursalId])
+  @@map("stocks")
+}
+
+enum TipoMovimiento {
+  INICIAL
+  VENTA
+  COMPRA
+  AJUSTE_ENTRADA
+  AJUSTE_SALIDA
+  DEVOLUCION_VENTA
+  DEVOLUCION_COMPRA
+  TRASLADO_ENTRADA
+  TRASLADO_SALIDA
+}
+
+// Kardex: cada entrada y salida queda aquí
+model MovimientoInventario {
+  id            String         @id @default(cuid())
+  empresaId     String
+  empresa       Empresa        @relation(fields: [empresaId], references: [id])
+  sucursalId    String
+  sucursal      Sucursal       @relation(fields: [sucursalId], references: [id])
+  productoId    String
+  producto      Producto       @relation(fields: [productoId], references: [id])
+  tipo          TipoMovimiento
+  cantidad      Decimal        @db.Decimal(12, 3) // + entra, − sale (en unidad base)
+  costoUnitario Decimal        @db.Decimal(12, 4)
+  saldo         Decimal        @db.Decimal(12, 3)
+  referencia    String?        // "B001-123", "Compra F001-45"
+  motivo        String?
+  usuarioId     String
+  creadoEl      DateTime       @default(now())
+
+  @@index([empresaId, productoId, creadoEl])
+  @@map("movimientos_inventario")
+}
+
+// ─────────────────────────────── Personas ───────────────────────────────
+
+enum TipoDocumento {
+  SIN_DOC // 0
+  DNI     // 1
+  CE      // 4
+  RUC     // 6
+  PASAPORTE // 7
+}
+
+model Cliente {
+  id            String        @id @default(cuid())
+  empresaId     String
+  empresa       Empresa       @relation(fields: [empresaId], references: [id])
+  tipoDoc       TipoDocumento
+  numeroDoc     String
+  nombre        String
+  direccion     String?
+  telefono      String?
+  email         String?
+  limiteCredito Decimal       @default(0) @db.Decimal(12, 2)
+  creadoEl      DateTime      @default(now())
+  ventas        Venta[]
+  cotizaciones  Cotizacion[]
+
+  @@unique([empresaId, tipoDoc, numeroDoc])
+  @@map("clientes")
+}
+
+model Proveedor {
+  id          String   @id @default(cuid())
+  empresaId   String
+  empresa     Empresa  @relation(fields: [empresaId], references: [id])
+  ruc         String
+  razonSocial String
+  contacto    String?
+  telefono    String?
+  compras     Compra[]
+
+  @@unique([empresaId, ruc])
+  @@map("proveedores")
+}
+
+// ─────────────────────────────── Caja ───────────────────────────────
+
+enum MetodoPago {
+  EFECTIVO
+  YAPE
+  PLIN
+  TARJETA
+  TRANSFERENCIA
+  CREDITO
+}
+
+model Caja {
+  id            String        @id @default(cuid())
+  empresaId     String
+  empresa       Empresa       @relation(fields: [empresaId], references: [id])
+  sucursalId    String
+  sucursal      Sucursal      @relation(fields: [sucursalId], references: [id])
+  usuarioId     String
+  abiertaEl     DateTime      @default(now())
+  cerradaEl     DateTime?
+  montoInicial  Decimal       @db.Decimal(12, 2)
+  montoContado  Decimal?      @db.Decimal(12, 2)
+  diferencia    Decimal?      @db.Decimal(12, 2)
+  observacion   String?
+  movimientos   MovimientoCaja[]
+  ventas        Venta[]
+
+  @@index([empresaId, usuarioId, cerradaEl])
+  @@map("cajas")
+}
+
+model MovimientoCaja {
+  id       String     @id @default(cuid())
+  cajaId   String
+  caja     Caja       @relation(fields: [cajaId], references: [id])
+  tipo     String     // INGRESO | EGRESO
+  metodo   MetodoPago
+  monto    Decimal    @db.Decimal(12, 2)
+  motivo   String
+  creadoEl DateTime   @default(now())
+
+  @@map("movimientos_caja")
+}
+
+// ─────────────────────────────── Ventas y SUNAT ───────────────────────────────
+
+enum EstadoVenta {
+  EMITIDA
+  ANULADA
+}
+
+model Venta {
+  id              String          @id @default(cuid())
+  empresaId       String
+  empresa         Empresa         @relation(fields: [empresaId], references: [id])
+  sucursalId      String
+  sucursal        Sucursal        @relation(fields: [sucursalId], references: [id])
+  cajaId          String?
+  caja            Caja?           @relation(fields: [cajaId], references: [id])
+  usuarioId       String
+  clienteId       String?
+  cliente         Cliente?        @relation(fields: [clienteId], references: [id])
+  tipo            TipoComprobante
+  serie           String
+  numero          Int
+  fecha           DateTime        @default(now())
+  moneda          String          @default("PEN")
+  opGravada       Decimal         @db.Decimal(12, 2)
+  opExonerada     Decimal         @default(0) @db.Decimal(12, 2)
+  igv             Decimal         @db.Decimal(12, 2)
+  icbper          Decimal         @default(0) @db.Decimal(12, 2)
+  descuento       Decimal         @default(0) @db.Decimal(12, 2)
+  total           Decimal         @db.Decimal(12, 2)
+  credito         Boolean         @default(false)
+  saldoPendiente  Decimal         @default(0) @db.Decimal(12, 2)
+  estado          EstadoVenta     @default(EMITIDA)
+  ventaOrigenId   String?         // para notas de crédito/débito
+  motivoNota      String?
+
+  items       VentaItem[]
+  pagos       Pago[]
+  electronico ComprobanteElectronico?
+
+  @@unique([empresaId, serie, numero])
+  @@index([empresaId, fecha])
+  @@map("ventas")
+}
+
+model VentaItem {
+  id             String   @id @default(cuid())
+  ventaId        String
+  venta          Venta    @relation(fields: [ventaId], references: [id], onDelete: Cascade)
+  productoId     String
+  producto       Producto @relation(fields: [productoId], references: [id])
+  descripcion    String
+  unidad         String   // código SUNAT
+  cantidad       Decimal  @db.Decimal(12, 3)
+  factor         Decimal  @default(1) @db.Decimal(12, 3) // cuántas unidades base descuenta
+  precioUnitario Decimal  @db.Decimal(12, 4) // con IGV
+  valorUnitario  Decimal  @db.Decimal(12, 4) // sin IGV
+  descuento      Decimal  @default(0) @db.Decimal(12, 2)
+  igv            Decimal  @db.Decimal(12, 2)
+  total          Decimal  @db.Decimal(12, 2)
+  costoUnitario  Decimal  @default(0) @db.Decimal(12, 4) // para calcular utilidad
+
+  @@map("venta_items")
+}
+
+model Pago {
+  id         String     @id @default(cuid())
+  ventaId    String
+  venta      Venta      @relation(fields: [ventaId], references: [id], onDelete: Cascade)
+  metodo     MetodoPago
+  monto      Decimal    @db.Decimal(12, 2)
+  referencia String?    // número de operación Yape, etc.
+  creadoEl   DateTime   @default(now())
+
+  @@map("pagos")
+}
+
+enum EstadoSunat {
+  NO_APLICA   // nota de venta
+  PENDIENTE
+  ACEPTADO
+  OBSERVADO
+  RECHAZADO
+  ANULADO
+}
+
+model ComprobanteElectronico {
+  id         String      @id @default(cuid())
+  ventaId    String      @unique
+  venta      Venta       @relation(fields: [ventaId], references: [id], onDelete: Cascade)
+  estado     EstadoSunat @default(PENDIENTE)
+  hash       String?
+  xmlUrl     String?
+  cdrUrl     String?
+  pdfUrl     String?
+  mensaje    String?
+  intentos   Int         @default(0)
+  enviadoEl  DateTime?
+
+  @@map("comprobantes_electronicos")
+}
+
+// ─────────────────────────────── Cotizaciones ───────────────────────────────
+
+enum EstadoCotizacion {
+  PENDIENTE
+  APROBADA
+  VENDIDA
+  VENCIDA
+}
+
+model Cotizacion {
+  id         String           @id @default(cuid())
+  empresaId  String
+  empresa    Empresa          @relation(fields: [empresaId], references: [id])
+  usuarioId  String
+  clienteId  String?
+  cliente    Cliente?         @relation(fields: [clienteId], references: [id])
+  numero     Int
+  fecha      DateTime         @default(now())
+  validaDias Int              @default(7)
+  total      Decimal          @db.Decimal(12, 2)
+  estado     EstadoCotizacion @default(PENDIENTE)
+  ventaId    String?
+  items      CotizacionItem[]
+
+  @@unique([empresaId, numero])
+  @@map("cotizaciones")
+}
+
+model CotizacionItem {
+  id             String     @id @default(cuid())
+  cotizacionId   String
+  cotizacion     Cotizacion @relation(fields: [cotizacionId], references: [id], onDelete: Cascade)
+  productoId     String
+  producto       Producto   @relation(fields: [productoId], references: [id])
+  descripcion    String
+  cantidad       Decimal    @db.Decimal(12, 3)
+  precioUnitario Decimal    @db.Decimal(12, 4)
+  total          Decimal    @db.Decimal(12, 2)
+
+  @@map("cotizacion_items")
+}
+
+// ─────────────────────────────── Compras ───────────────────────────────
+
+model Compra {
+  id             String       @id @default(cuid())
+  empresaId      String
+  empresa        Empresa      @relation(fields: [empresaId], references: [id])
+  sucursalId     String
+  sucursal       Sucursal     @relation(fields: [sucursalId], references: [id])
+  proveedorId    String
+  proveedor      Proveedor    @relation(fields: [proveedorId], references: [id])
+  usuarioId      String
+  tipoDoc        String       // FACTURA, BOLETA, GUIA
+  serie          String
+  numero         String
+  fechaEmision   DateTime
+  subtotal       Decimal      @db.Decimal(12, 2)
+  igv            Decimal      @db.Decimal(12, 2)
+  total          Decimal      @db.Decimal(12, 2)
+  credito        Boolean      @default(false)
+  venceEl        DateTime?
+  saldoPendiente Decimal      @default(0) @db.Decimal(12, 2)
+  creadoEl       DateTime     @default(now())
+  items          CompraItem[]
+
+  @@unique([empresaId, proveedorId, serie, numero])
+  @@map("compras")
+}
+
+model CompraItem {
+  id            String   @id @default(cuid())
+  compraId      String
+  compra        Compra   @relation(fields: [compraId], references: [id], onDelete: Cascade)
+  productoId    String
+  producto      Producto @relation(fields: [productoId], references: [id])
+  cantidad      Decimal  @db.Decimal(12, 3)
+  factor        Decimal  @default(1) @db.Decimal(12, 3)
+  costoUnitario Decimal  @db.Decimal(12, 4) // sin IGV
+  total         Decimal  @db.Decimal(12, 2)
+
+  @@map("compra_items")
+}

@@ -1,0 +1,60 @@
+# Servidor completo: base de datos + app + HTTPS automático + respaldos.
+# Uso en el servidor:  docker compose up -d --build
+services:
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_DB: ferrosimple
+      POSTGRES_USER: ferro
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Falta DB_PASSWORD en .env}
+    volumes:
+      - datos_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ferro -d ferrosimple"]
+      interval: 10s
+      retries: 5
+
+  app:
+    build: .
+    restart: always
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://ferro:${DB_PASSWORD}@db:5432/ferrosimple
+      SESSION_SECRET: ${SESSION_SECRET:?Falta SESSION_SECRET en .env}
+
+  caddy:
+    image: caddy:2.8-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMINIO: ${DOMINIO:?Falta DOMINIO en .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_datos:/data
+    depends_on:
+      - app
+
+  # Copia de seguridad diaria de la base de datos; guarda los últimos 14 días.
+  respaldo:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes:
+      - ./respaldos:/respaldos
+    entrypoint: >
+      sh -c 'while true; do
+        pg_dump -h db -U ferro ferrosimple | gzip > /respaldos/ferrosimple-$$(date +%F).sql.gz;
+        find /respaldos -name "*.sql.gz" -mtime +14 -delete;
+        sleep 86400; done'
+    depends_on:
+      - db
+
+volumes:
+  datos_db:
+  caddy_datos:
