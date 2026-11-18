@@ -155,8 +155,9 @@ async function main() {
     ["BOL-PL", "Bolsa plástica", C.ferreteria, "NIU", "und", false, 0.05, 0.1, null, 1000, 200, "Mostrador"],
   ];
   const P: Record<string, { id: string; costo: number; precio: number; nombre: string; unidad: string; icbper: boolean }> = {};
-  for (let [codigo, nombre, categoriaId, unidad, unidadNombre, frac, costo, precio, mayor, stock, minimo, ubic] of productos) {
-    costo = Math.round((precio / 1.18) * 0.78 * 100) / 100;
+  for (const [codigo, nombre, categoriaId, unidad, unidadNombre, frac, , precio, mayor, stock, minimo, ubic] of productos) {
+    // Costo sin IGV con ~22% de margen
+    const costo = Math.round((precio / 1.18) * 0.78 * 100) / 100;
     const p = await db.producto.create({
       data: { empresaId: E, codigo, nombre, categoriaId, unidad, unidadNombre, permiteFraccion: frac, costo, precioMenor: precio,
         precioMayor: mayor, cantidadMayor: mayor ? 10 : null, stockMinimo: minimo, ubicacion: ubic, icbper: codigo === "BOL-PL",
