@@ -8,7 +8,9 @@
     "start": "next start",
     "lint": "eslint",
     "db:migrar": "prisma migrate deploy",
-    "db:semilla": "prisma db seed"
+    "db:semilla": "prisma db seed",
+    "vercel-build": "prisma migrate deploy && tsx prisma/seed.ts --si-vacia && next build",
+    "postinstall": "prisma generate"
   },
   "dependencies": {
     "@prisma/client": "^6.16.2",

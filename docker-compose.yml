@@ -23,6 +23,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgresql://ferro:${DB_PASSWORD}@db:5432/ferrosimple
+      DIRECT_URL: postgresql://ferro:${DB_PASSWORD}@db:5432/ferrosimple
       SESSION_SECRET: ${SESSION_SECRET:?Falta SESSION_SECRET en .env}
 
   caddy:

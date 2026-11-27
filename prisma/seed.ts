@@ -53,6 +53,12 @@ async function usuario(email: string, nombre: string, superAdmin = false) {
 }
 
 async function main() {
+  // Al publicar en Vercel se corre con --si-vacia: solo carga datos la primera vez.
+  if (process.argv.includes("--si-vacia") && (await db.plan.count()) > 0) {
+    console.log("✔ La base ya tiene datos, no se cargan ejemplos.");
+    return;
+  }
+
   // Planes
   const planes = [
     { codigo: "cortesia", nombre: "Cortesía", precioMensual: 0, maxUsuarios: null, maxSucursales: 3, publico: false,
