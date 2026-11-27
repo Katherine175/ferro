@@ -7,7 +7,8 @@ import bcrypt from "bcryptjs";
 import { calcularLinea, calcularTotales } from "../src/lib/igv";
 
 const db = new PrismaClient();
-const CLAVE_DEMO = "Ferro2026!";
+// En internet, define SEED_CLAVE en Vercel para que nadie conozca la clave inicial.
+const CLAVE_DEMO = process.env.SEED_CLAVE || "Ferro2026!";
 const RUC_FAMILIA = "20000000001"; // ← reemplazar por el RUC real de tus papás
 const RUC_DEMO = "20601234567";
 
@@ -217,7 +218,7 @@ async function main() {
       items: { create: [{ productoId: P["FIE-012"].id, descripcion: P["FIE-012"].nombre, cantidad: 40, precioUnitario: 38, total: 1520 }] } },
   });
 
-  console.log("✔ Datos listos. Clave de todos los usuarios de ejemplo:", CLAVE_DEMO);
+  console.log("✔ Datos listos.");
 }
 
 main().finally(() => db.$disconnect());
