@@ -89,7 +89,7 @@ Los respaldos diarios quedan en la carpeta `respaldos/`. Cópialos también fuer
 1. En **Neon** crea el proyecto `ferrosimple` en la región **São Paulo (aws-sa-east-1)**.
 2. En **Vercel** importa el repositorio de GitHub y agrega estas variables de entorno:
    - `DATABASE_URL`: conexión de Neon **con** "Connection pooling" activado.
-   - `DIRECT_URL`: conexión de Neon **sin** "Connection pooling".
+   - `DATABASE_URL_UNPOOLED`: conexión de Neon **sin** "Connection pooling".
    - `SESSION_SECRET`: 40 o más caracteres al azar.
    - `SEED_CLAVE`: la contraseña inicial de los usuarios (elige una segura).
 3. Publica. Vercel corre `vercel-build`: crea las tablas, carga los datos iniciales la primera vez

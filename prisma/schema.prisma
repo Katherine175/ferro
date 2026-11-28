@@ -9,7 +9,7 @@ generator client {
 datasource db {
   provider = "postgresql"
   url       = env("DATABASE_URL")   // Neon: conexión "pooled" (para la app)
-  directUrl = env("DIRECT_URL")     // Neon: conexión directa (para crear tablas)
+  directUrl = env("DATABASE_URL_UNPOOLED") // Neon: conexión directa (para crear tablas)
 }
 
 // ─────────────────────────────── Plataforma (tú) ───────────────────────────────
